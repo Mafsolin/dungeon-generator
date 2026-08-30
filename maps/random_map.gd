@@ -29,12 +29,15 @@ func _ready():
 
 func _input(event):
 	if Input.is_action_just_pressed("ui_accept"):
-		clear_debug()
-		clear_layer(LAYER)
 		generate_map()
 
-func generate_map():
+func generate_map() -> bool:
+	clear_debug()
+	clear_layer(LAYER)
 	rooms = []
+	coridors = {}
+	entrance = Vector2i(-1, -1)
+	exit = Vector2i(-1, -1)
 	for _i in range(max_romm_attemts):
 		if rooms.size() >= max_rooms:
 			break
@@ -43,11 +46,18 @@ func generate_map():
 			rooms.append(room)
 			place_room(room)
 	
+	if rooms.is_empty():
+		return false
+
 	coridors = build_coridors(rooms)
 	generate_entrance(rooms)
 	generate_exit(rooms)
+	return true
 
 func generate_entrance(rooms: Array[Room]):
+	if rooms.is_empty():
+		return
+
 	var lowest_room := rooms[0]
 	for room in rooms:
 		if room.center.y > lowest_room.center.y:
@@ -58,10 +68,15 @@ func generate_entrance(rooms: Array[Room]):
 		if cell.y > lowest_cell.y:
 			lowest_cell = cell
 	var entrance_cell = lowest_cell + Vector2i(0, 1)
+	if not is_inside_dungeon(entrance_cell):
+		entrance_cell = lowest_cell
 	set_cell(LAYER, entrance_cell, DUNGEON_CELL_ID, Contants.DUNGEON_ENTRANCE_ATLAS)
 	entrance = entrance_cell
 	
 func generate_exit(rooms: Array[Room]):
+	if rooms.is_empty():
+		return
+
 	var topest_room := rooms[0]
 	for room in rooms:
 		if room.center.y < topest_room.center.y:
@@ -72,16 +87,27 @@ func generate_exit(rooms: Array[Room]):
 		if cell.y < topest_cell.y:
 			topest_cell = cell
 	var exit_cell = topest_cell - Vector2i(0, 1)
+	if not is_inside_dungeon(exit_cell):
+		exit_cell = topest_cell
 	exit = exit_cell
 	set_cell(LAYER, exit_cell, DUNGEON_CELL_ID, Contants.DUNGEON_EXIT_ATLAS)
 	
 
 func build_coridors(rooms: Array[Room]):
+	if rooms.size() < 2:
+		return {}
+
 	var room_centers := PackedVector2Array(rooms.map(func (room): return map_to_local(room.center)))
 	var vertexes = PackedVector2Array(room_centers)
 	
 	var delaunay_edges = AdjucencyMatrixGraph.get_delaunay_edges(vertexes)
 	var weighted_adjucency_matrix = AdjucencyMatrixGraph.get_weighted_adjucency_matrix(vertexes, delaunay_edges)
+	if delaunay_edges.is_empty():
+		for first_vertex in range(vertexes.size()):
+			for second_vertex in range(first_vertex + 1, vertexes.size()):
+				var distance = vertexes[first_vertex].distance_squared_to(vertexes[second_vertex])
+				weighted_adjucency_matrix[first_vertex][second_vertex] = distance
+				weighted_adjucency_matrix[second_vertex][first_vertex] = distance
 	var mst = AdjucencyMatrixGraph.get_minimum_spanning_tree(rng, vertexes, weighted_adjucency_matrix)
 
 	if DEBUG_ENABLED:
@@ -114,6 +140,9 @@ func get_dungeon_area_astar() -> AStar2D:
 
 			point_id += 1
 	return astar
+
+func is_inside_dungeon(cell: Vector2i) -> bool:
+	return Rect2i(Vector2i.ZERO, dungeon_size).has_point(cell)
 
 func connect_rooms(graph: Array, astar: AStar2D) -> Dictionary:
 	var coridors := {}
@@ -169,6 +198,15 @@ func paint_graph(weighted_adjucency_matrix: Array, vertexes: PackedVector2Array,
 	add_child(container)
 
 func generate_random_room():
+	if dungeon_size.x < 3 or dungeon_size.y < 3:
+		return null
+	if room_min_size.x < 1 or room_min_size.y < 1:
+		return null
+	if room_min_size.x > room_max_size.x or room_min_size.y > room_max_size.y:
+		return null
+	if room_max_size.x > dungeon_size.x - 2 or room_max_size.y > dungeon_size.y - 2:
+		return null
+
 	var room_size = Vector2i(
 		rng.randi_range(room_min_size.x, room_max_size.x), 
 		rng.randi_range(room_min_size.y, room_max_size.y))
@@ -289,17 +327,18 @@ class Room:
 	func _init(_room_size: Vector2i, _room_position: Vector2i):
 		room_size = _room_size
 		room_position = _room_position
-		center = _room_position
+		center = _room_position + _room_size / 2
 		for x in range(room_size.x):
 			for y in range(room_size.y):
 				cells.append(room_position + Vector2i(x, y))
 				
 	func get_closest_cell_to_room(target_room: Room) -> Vector2i:
 		var closest_cell = cells[0]
+		var closest_distance := INF
 		for room_cell in cells:
 			for target_room_cell in target_room.cells:
 				var room_cell_distance = Vector2(room_cell).distance_squared_to(Vector2(target_room_cell))
-				var closest_distance = Vector2(closest_cell).distance_squared_to(Vector2(target_room_cell))
 				if room_cell_distance < closest_distance:
-					closest_cell = Vector2(room_cell)
+					closest_distance = room_cell_distance
+					closest_cell = room_cell
 		return closest_cell
